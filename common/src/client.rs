@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 use crate::messages::{IncomingMessage, Message};
+use crate::AppResult;
 
 type MessageHandler = Box<dyn Fn(IncomingMessage) + Send + Sync>;
 
@@ -15,7 +16,7 @@ pub struct HubClient {
 
 
 impl HubClient {
-    pub fn connect(app_name: &str, socket_path: &str) -> Result<Self, Box<dyn std::error::Error>> {
+    pub fn connect(app_name: &str, socket_path: &str) -> AppResult<Self>{
         let max_retries = 10;
         let retry_delay = Duration::from_millis(500);
         
@@ -49,7 +50,7 @@ impl HubClient {
     }
     
     /// اتصال ساده بدون retry
-    pub fn connect_simple(app_name: &str, socket_path: &str) -> Result<Self, Box<dyn std::error::Error>> {
+    pub fn connect_simple(app_name: &str, socket_path: &str) -> AppResult<Self>{
         let stream = UnixStream::connect(socket_path).map_err(|e| {
             format!("[{}] Connection to event-hub failed: {}", app_name, e)
         })?;
@@ -63,7 +64,7 @@ impl HubClient {
         })
     }
     
-    pub fn register(&mut self, topics: Vec<&str>) -> Result<(), Box<dyn std::error::Error>> {
+    pub fn register(&mut self, topics: Vec<&str>) -> AppResult<()> {
         let msg = Message::register(topics);
         writeln!(self.stream, "{}\n", msg.to_json()).map_err(|e| {
             format!("[{}] Failed to register: {}", self.app_name, e)
@@ -71,7 +72,7 @@ impl HubClient {
         Ok(())
     }
     
-    pub fn publish(&mut self, topic: &str, payload: serde_json::Value) -> Result<(), Box<dyn std::error::Error>> {
+    pub fn publish(&mut self, topic: &str, payload: serde_json::Value) -> AppResult<()> {
         let msg = Message::publish(topic, payload);
         writeln!(self.stream, "{}\n", msg.to_json()).map_err(|e| {
             format!("[{}] Failed to publish: {}", self.app_name, e)
@@ -86,7 +87,7 @@ impl HubClient {
         self.handlers.lock().unwrap().push(Box::new(handler));
     }
     
-    pub fn start_listener(&self) -> Result<(), Box<dyn std::error::Error>> {
+    pub fn start_listener(&self) -> AppResult<()> {
         let stream = self.stream.try_clone()?;
         let handlers = self.handlers.clone();
         let app_name = self.app_name.clone();

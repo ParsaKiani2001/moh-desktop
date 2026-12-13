@@ -3,7 +3,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::{Arc, Mutex};
 use std::thread;
-
+use crate::AppResult;
 use crate::messages::{IncomingMessage, Message};
 
 struct Subscriber {
@@ -18,7 +18,7 @@ pub struct HubServer {
 }
 
 impl HubServer {
-    pub fn new(socket_path: &str) -> Result<Self, Box<dyn std::error::Error>> {
+    pub fn new(socket_path: &str) -> AppResult<Self> {
         let _ = std::fs::remove_file(socket_path);
         let listener = UnixListener::bind(socket_path)?;
         
@@ -29,7 +29,7 @@ impl HubServer {
         })
     }
     
-    pub fn run<F>(&mut self, on_exit: F) -> Result<(), Box<dyn std::error::Error>>
+    pub fn run<F>(&mut self, on_exit: F) -> AppResult<()>
     where
         F: Fn() + Send + Clone + 'static
     {

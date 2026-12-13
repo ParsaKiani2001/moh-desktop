@@ -9,8 +9,8 @@ use x11rb::{
     COPY_FROM_PARENT,
 };
 use common::{socket_path, HubClient};
-
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+use common::AppResult;
+fn main() -> AppResult<()> {
     let mut hub = HubClient::connect("wallpaper", &socket_path())?;
     hub.register(vec!["system.exit", "wallpaper.change"])?;
 

@@ -4,8 +4,11 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-x11rb = "0.13"
+x11rb = "0.14"
+gtk4 = "0.11.5"
 serde_json = "1"
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"
 common = { path = "../common" }
+log = "0.4"
+env_logger = "0.11"

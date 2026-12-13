@@ -1,9 +1,10 @@
-use x11rb::{
-    connection::Connection,
-    protocol::xproto::{ConfigureWindowAux, ConnectionExt},
-    rust_connection::RustConnection,
-};
+use std::convert::TryInto;
 
+use x11rb::connection::Connection;
+use x11rb::protocol::xproto::{ConfigureWindowAux, AtomEnum, InputFocus, ClientMessageEvent};
+use x11rb::rust_connection::RustConnection;
+use x11rb::protocol::xproto::ConnectionExt;
+use common::AppResult;
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ClientState {
     Normal,
@@ -18,8 +19,10 @@ pub struct Client {
     pub width: u16,
     pub height: u16,
     pub state: ClientState,
+    pub pid: u32,
     pub focused: bool,
     pub wm_delete_window: u32,
+    pub title: String,
 }
 
 impl Client {
@@ -27,10 +30,35 @@ impl Client {
         conn: &RustConnection,
         window: u32,
         wm_delete_window: u32,
-    ) -> Result<Self, Box<dyn std::error::Error>> {
+    ) -> AppResult<Self> {
         let geom = conn.get_geometry(window)?.reply()?;
 
         // ✅ Minimum size تعیین کن
+        // Fetch WM_NAME property for title
+        let pid_val = conn
+            .get_property(
+                false,
+                window,
+                conn.intern_atom(false, b"_NET_WM_PID")?.reply()?.atom,
+                AtomEnum::CARDINAL,
+                0,
+                1,
+            )?
+            .reply()?
+            .value
+            .chunks_exact(4)
+            .next()
+            .map(|chunk| {
+                let bytes: [u8; 4] = chunk.try_into().unwrap_or([0; 4]);
+                u32::from_ne_bytes(bytes)
+            })
+            .unwrap_or(0);
+        let wm_name_atom = conn.intern_atom(false, b"WM_NAME")?.reply()?.atom;
+        let name_prop = conn
+            .get_property(false, window, wm_name_atom, AtomEnum::STRING, 0, u32::MAX)?
+            .reply()?;
+        let title = String::from_utf8_lossy(&name_prop.value).to_string();
+
         let width = geom.width.max(400);
         let height = geom.height.max(300);
 
@@ -42,36 +70,49 @@ impl Client {
             width,
             height,
             state: ClientState::Normal,
-            focused: false,
+            focused: true,
+            title,
             wm_delete_window,
+            pid: pid_val,
         })
     }
 
-    pub fn close(&self, conn: &RustConnection, _root: u32) -> Result<(), Box<dyn std::error::Error>> {
-        use x11rb::protocol::xproto::ClientMessageEvent;
+    
+pub fn close(&self, conn: &RustConnection) -> AppResult<()> {
+    let wm_protocols = conn
+        .intern_atom(false, b"WM_PROTOCOLS")?
+        .reply()?
+        .atom;
 
-        let wm_protocols = conn.intern_atom(false, b"WM_PROTOCOLS")?.reply()?.atom;
+    let event = ClientMessageEvent::new(
+        32,
+        self.window,
+        wm_protocols,
+        [
+            self.wm_delete_window,
+            x11rb::CURRENT_TIME,
+            0,
+            0,
+            0,
+        ],
+    );
 
-        let event = ClientMessageEvent::new(
-            32,
-            self.window,
-            wm_protocols,
-            [self.wm_delete_window, x11rb::CURRENT_TIME, 0, 0, 0],
-        );
+    conn.send_event(
+        false,
+        self.window,
+        x11rb::protocol::xproto::EventMask::NO_EVENT,
+        event,
+    )?;
 
-        conn.send_event(
-            false,
-            self.window,
-            x11rb::protocol::xproto::EventMask::NO_EVENT,
-            event,
-        )?;
-        conn.flush()?;
+    conn.flush()?;
 
-        println!("[WM] Sent close request to window {}", self.window);
-        Ok(())
-    }
+    println!("[WM] Sent close request to {}", self.window);
 
-    pub fn minimize(&mut self, conn: &RustConnection) -> Result<(), Box<dyn std::error::Error>> {
+    Ok(())
+}
+
+
+    pub fn minimize(&mut self, conn: &RustConnection) -> AppResult<()> {
         conn.unmap_window(self.frame)?;
         conn.flush()?;
         self.state = ClientState::Minimized;
@@ -79,7 +120,7 @@ impl Client {
         Ok(())
     }
 
-    pub fn restore(&mut self, conn: &RustConnection) -> Result<(), Box<dyn std::error::Error>> {
+    pub fn restore(&mut self, conn: &RustConnection) -> AppResult<()> {
         conn.map_window(self.frame)?;
         conn.flush()?;
         self.state = ClientState::Normal;
@@ -87,7 +128,7 @@ impl Client {
         Ok(())
     }
 
-    pub fn move_to(&mut self, conn: &RustConnection, x: i16, y: i16) -> Result<(), Box<dyn std::error::Error>> {
+    pub fn move_to(&mut self, conn: &RustConnection, x: i16, y: i16) ->AppResult<()> {
         self.x = x;
         self.y = y;
 
@@ -99,19 +140,37 @@ impl Client {
         Ok(())
     }
 
-    pub fn resize(&mut self, conn: &RustConnection, width: u16, height: u16) -> Result<(), Box<dyn std::error::Error>> {
-        self.width = width;
-        self.height = height;
+    pub fn resize(
+    &mut self,
+    conn: &RustConnection,
+    width: u16,
+    height: u16,
+    title_height: u16,
+) -> AppResult<()>{
+    self.width = width;
+    self.height = height;
 
-        conn.configure_window(
-            self.frame,
-            &ConfigureWindowAux::new().width(width as u32).height(height as u32),
-        )?;
-        conn.flush()?;
-        Ok(())
-    }
+    conn.configure_window(
+        self.frame,
+        &ConfigureWindowAux::new()
+            .width(width as u32)
+            .height((height + title_height) as u32),
+    )?;
 
-    pub fn focus(&mut self, conn: &RustConnection) -> Result<(), Box<dyn std::error::Error>> {
+    conn.configure_window(
+        self.window,
+        &ConfigureWindowAux::new()
+            .x(0)
+            .y(0)
+            .width(width as u32)
+            .height(height as u32),
+    )?;
+
+    conn.flush()?;
+    Ok(())
+}
+
+    pub fn focus(&mut self, conn: &RustConnection) -> AppResult<()> {
         conn.set_input_focus(
             x11rb::protocol::xproto::InputFocus::POINTER_ROOT,
             self.window,

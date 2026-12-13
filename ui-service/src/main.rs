@@ -1,5 +1,6 @@
 use std::sync::mpsc;
 use common::{socket_path, HubClient};
+use common::AppResult;
 use tao::{
     event::{Event, StartCause, WindowEvent},
     event_loop::{ControlFlow, EventLoopBuilder},
@@ -25,7 +26,7 @@ enum Command {
     Exit,
 }
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+fn main() -> AppResult<()> {
     println!("[ui-service] Starting...");
     let mut hub = HubClient::connect("ui-service", &socket_path())?;
     hub.register(vec![

@@ -6,7 +6,7 @@ use x11rb::{
     },
     rust_connection::RustConnection,
 };
-
+use common::AppResult;
 
 pub struct CursorManager {
     pub conn: RustConnection,
@@ -16,7 +16,7 @@ pub struct CursorManager {
 
 impl CursorManager {
 
-    pub fn new() -> Result<Self, Box<dyn std::error::Error>> {
+    pub fn new() -> AppResult<CursorManager> {
     let (conn, screen_num) = RustConnection::connect(None)?;
     let root = conn.setup().roots[screen_num].root;
 
@@ -56,7 +56,7 @@ impl CursorManager {
 
 
     pub fn set(&self, window:u32)
-        -> Result<(), Box<dyn std::error::Error>>
+        -> AppResult<()>
     {
 
         use x11rb::protocol::xproto::{

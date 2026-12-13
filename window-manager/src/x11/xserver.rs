@@ -3,7 +3,7 @@ use x11rb::{
     protocol::xproto::{ChangeWindowAttributesAux, ConnectionExt, EventMask},
     rust_connection::RustConnection,
 };
-
+use common::AppResult;
 pub struct XServer {
     pub conn: RustConnection,
     pub screen_num: usize,
@@ -13,7 +13,7 @@ pub struct XServer {
 }
 
 impl XServer {
-    pub fn connect() -> Result<Self, Box<dyn std::error::Error>> {
+    pub fn connect() -> AppResult<Self> {
         let (conn, screen_num) = RustConnection::connect(None)?;
         
         // ✅ مقادیر رو کپی کن (u32 و u16 هستن، پس کپی ارزان هست)

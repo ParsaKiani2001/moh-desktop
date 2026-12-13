@@ -3,8 +3,9 @@ use std::process;
 
 use x11::CursorManager;
 use common::{HubClient,Message,socket_path};
+use common::AppResult;
 fn main()
--> Result<(), Box<dyn std::error::Error>>
+-> AppResult<()>
 {
     let mut hub = HubClient::connect(&"Cursor",&socket_path())?;
     hub.register(vec!["system.exit"])?;

@@ -8,7 +8,7 @@ use x11rb::{
     rust_connection::RustConnection,
     COPY_FROM_PARENT,
 };
-
+use common::AppResult;
 pub const CLOSE_BTN_X: u16 = 5;
 pub const CLOSE_BTN_SIZE: u16 = 15;
 pub const MIN_BTN_X: u16 = 25;
@@ -37,7 +37,7 @@ impl Frame {
         width: u16,
         height: u16,
         theme: Theme,
-    ) -> Result<Self, Box<dyn std::error::Error>> {
+    ) -> AppResult<Self> {
         let frame_win = conn.generate_id()?;
         let title_height = theme.titlebar_height;
         let total_height = height + title_height;
@@ -58,12 +58,11 @@ impl Frame {
             &CreateWindowAux::new()
                 .background_pixel(theme.titlebar_bg())
                 .event_mask(
-                    EventMask::SUBSTRUCTURE_REDIRECT
-                        | EventMask::SUBSTRUCTURE_NOTIFY
-                        | EventMask::EXPOSURE
-                        | EventMask::BUTTON_PRESS
-                        | EventMask::BUTTON_RELEASE
-                        | EventMask::POINTER_MOTION,
+                    EventMask::SUBSTRUCTURE_NOTIFY
+    | EventMask::EXPOSURE
+    | EventMask::BUTTON_PRESS
+    | EventMask::BUTTON_RELEASE
+    | EventMask::POINTER_MOTION
                 ),
         )?;
 
@@ -113,15 +112,14 @@ impl Frame {
         // ✅ Reparent client window داخل frame
         conn.reparent_window(client_window, frame_win, 0, title_height as i16)?;
 
-        // ✅ Client window رو با size درست configure کن
-        conn.configure_window(
-            client_window,
-            &ConfigureWindowAux::new()
-                .x(0)
-                .y(title_height as i32)
-                .width(width as u32)
-                .height(height as u32),
-        )?;
+conn.configure_window(
+    client_window,
+    &ConfigureWindowAux::new()
+        .x(0)
+        .y(0)
+        .width(width as u32)
+        .height(height as u32),
+)?;
 
         conn.map_window(frame_win)?;
         conn.map_window(title_bar)?;
@@ -140,7 +138,7 @@ impl Frame {
         })
     }
 
-    pub fn draw(&self, conn: &RustConnection, title: &str) -> Result<(), Box<dyn std::error::Error>> {
+    pub fn draw(&self, conn: &RustConnection, title: &str) -> AppResult<()> {
         let btn_size = self.theme.btn_size;
         let btn_padding = self.theme.btn_padding;
         let title_height = self.theme.titlebar_height;

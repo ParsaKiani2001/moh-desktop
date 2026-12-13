@@ -1,0 +1,6 @@
+INFO - Starting desktop orchestrator
+INFO - [desktop] Started ../target/debug/wallpaper (PID: 16857)
+INFO - [desktop] Started ../target/debug/window-manager (PID: 16859)
+INFO - [desktop] Started ../target/debug/cursor (PID: 16861)
+INFO - [desktop] Started ../target/debug/dev-panel (PID: 16863)
+INFO - [desktop] Started ../target/debug/ui-service (PID: 16865)

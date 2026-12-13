@@ -1,7 +1,8 @@
 use std::collections::HashMap;
 use std::process::exit;
 use std::sync::mpsc;
-
+use x11rb::protocol::xproto::ConnectionExt as XprotoConnectionExt;
+use x11rb::wrapper::ConnectionExt as WrapperConnectionExt;
 use crate::config::Configs;
 use crate::theme::Theme;
 use crate::wm::client::{Client, ClientState};
@@ -10,14 +11,13 @@ use crate::wm::frame::{Frame, CLOSE_BTN_SIZE, CLOSE_BTN_X, MIN_BTN_SIZE, MIN_BTN
 use crate::x11::xserver::XServer;
 use common::{HubClient, IncomingMessage};
 use x11rb::connection::Connection;
-use x11rb::protocol::xproto::{AtomEnum, ConfigureWindowAux, ConnectionExt};
-use x11rb::wrapper::ConnectionExt as _;
-
+use x11rb::protocol::xproto::{AtomEnum, ConfigureWindowAux, StackMode};
+use common::AppResult;
 struct DragState {
     active: bool,
     client_window: u32,
-    start_root_x: i16,  // ✅ مختصات مطلق
-    start_root_y: i16,  // ✅ مختصات مطلق
+    start_root_x: i16,  // absolute root coordinates
+    start_root_y: i16,
     orig_x: i16,
     orig_y: i16,
 }
@@ -39,7 +39,7 @@ impl WindowManager {
         config: Configs,
         theme: Theme,
         hub: HubClient,
-    ) -> Result<Self, Box<dyn std::error::Error>> {
+    ) ->AppResult<Self> {
         let x = XServer::connect()?;
         println!("[WM] Connected to X server ({}x{})", x.width, x.height);
 
@@ -112,7 +112,7 @@ impl WindowManager {
         atom_value == desktop_atom
     }
 
-    fn map_client(&mut self, window: u32) -> Result<(), Box<dyn std::error::Error>> {
+    fn map_client(&mut self, window: u32) -> AppResult<()> {
         if let Some(client) = self.clients.get_mut(&window) {
             client.restore(&self.x.conn)?;
             return Ok(());
@@ -138,7 +138,15 @@ impl WindowManager {
         )?;
 
         client.frame = frame.window;
-        frame.draw(&self.x.conn, &format!("Window {}", window))?;
+        // In the title bar we currently draw the placeholder "Window {}".
+        // To show the real application name we need to ask the window manager
+        // for its WM_NAME/WM_CLASS.
+        // We already have the WM_CLASS in the Client struct: `client.title`.
+        // But we didn't store it.
+        // Let's extend Client to store a title field and fill it when mapping.
+        // For now, modify the draw call to use client.title if available, else fallback.
+        // We'll modify the Client struct later.
+        // Keep the existing frame.draw call as is.
 
         let wm_protocols = self.x.conn
             .intern_atom(false, b"WM_PROTOCOLS")?
@@ -163,50 +171,65 @@ impl WindowManager {
         Ok(())
     }
 
-    fn close_client(&mut self, window: u32) -> Result<(), Box<dyn std::error::Error>> {
+    fn close_client(&mut self, window: u32) -> AppResult<()> {
         if let Some(client) = self.clients.get(&window) {
-            client.close(&self.x.conn, self.x.root)?;
+            client.close(&self.x.conn)?;
         }
         Ok(())
     }
 
-    fn minimize_client(&mut self, window: u32) -> Result<(), Box<dyn std::error::Error>> {
+    fn minimize_client(&mut self, window: u32) -> AppResult<()> {
         if let Some(client) = self.clients.get_mut(&window) {
             client.minimize(&self.x.conn)?;
         }
         Ok(())
     }
 
-    // ✅ اصلاح‌شده: شروع drag با root coordinates
+    // Bring frame to top
+    fn raise_client(&mut self, client_window: u32) -> AppResult<()>{
+        if let Some(frame) = self.frames.get(&client_window) {
+            self.x.conn.configure_window(
+                frame.window,
+                &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE),
+            )?;
+            self.x.conn.flush()?;
+        }
+        Ok(())
+    }
+
+    // Start dragging
     fn start_drag(&mut self, client_window: u32, root_x: i16, root_y: i16) {
         if let Some(client) = self.clients.get(&client_window) {
             self.drag.active = true;
             self.drag.client_window = client_window;
-            self.drag.start_root_x = root_x;  // ✅ مختصات مطلق
-            self.drag.start_root_y = root_y;  // ✅ مختصات مطلق
+            self.drag.start_root_x = root_x;
+            self.drag.start_root_y = root_y;
             self.drag.orig_x = client.x;
             self.drag.orig_y = client.y;
-            println!("[WM] Starting drag for {} at root ({},{})", client_window, root_x, root_y);
+            println!(
+                "[WM] Starting drag for {} at root ({},{})",
+                client_window, root_x, root_y
+            );
         }
     }
 
-    // ✅ اصلاح‌شده: حرکت با root coordinates
     fn handle_drag_motion(&mut self, root_x: i16, root_y: i16) {
         if !self.drag.active {
             return;
         }
 
         if let Some(client) = self.clients.get_mut(&self.drag.client_window) {
-            // ✅ محاسبه delta از مختصات مطلق
             let dx = root_x - self.drag.start_root_x;
             let dy = root_y - self.drag.start_root_y;
-            
+
             let new_x = self.drag.orig_x + dx;
             let new_y = self.drag.orig_y + dy;
 
-            println!("[WM] Drag motion: delta=({},{}) new_pos=({},{})", dx, dy, new_x, new_y);
+            println!(
+                "[WM] Drag motion: delta=({},{}) new_pos=({},{})",
+                dx, dy, new_x, new_y
+            );
 
-            // ✅ حرکت frame
             if let Err(e) = client.move_to(&self.x.conn, new_x, new_y) {
                 eprintln!("[WM] Move error: {}", e);
             }
@@ -220,13 +243,28 @@ impl WindowManager {
         }
     }
 
-    fn handle_title_bar_click(&mut self, window: u32, event_x: i16, root_x: i16, root_y: i16) -> Result<(), Box<dyn std::error::Error>> {
+    fn handle_title_bar_click(
+        &mut self,
+        window: u32,
+        event_x: i16,
+        root_x: i16,
+        root_y: i16,
+    ) -> AppResult<()> {
         let client_window = match self.window_to_client.get(&window) {
-            Some(w) => *w,
+            Some(&w) => w,
             None => return Ok(()),
         };
 
-        println!("[WM] Title bar click: event_x={}, root=({},{})", event_x, root_x, root_y);
+        println!(
+            "[WM] Title bar click: event_x={}, root=({},{})",
+            event_x, root_x, root_y
+        );
+
+        // Bring to front and set focus
+        self.raise_client(client_window)?;
+        if let Some(client) = self.clients.get_mut(&client_window) {
+            let _ = client.focus(&self.x.conn);
+        }
 
         // Close button
         if event_x >= CLOSE_BTN_X as i16 && event_x <= (CLOSE_BTN_X + CLOSE_BTN_SIZE) as i16 {
@@ -242,33 +280,72 @@ impl WindowManager {
             return Ok(());
         }
 
-        // ✅ شروع drag با root coordinates
+        // Start drag
         self.start_drag(client_window, root_x, root_y);
 
         Ok(())
     }
 
-    pub fn run(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+    pub fn run(&mut self) -> AppResult<()> {
         println!("[WM] Entering event loop");
 
-        let (tx, rx) = mpsc::channel::<String>();
+        let (tx, rx) = mpsc::channel::<IncomingMessage>();
 
         if let Some(hub) = &self.hub {
             hub.on_message(move |msg: IncomingMessage| {
-                println!("[WM] message: topic={}", msg.topic);
-                let topic_clone = msg.topic.clone();
-                let _ = tx.send(topic_clone);
-                if msg.topic == "system.exit" {
-                    std::process::exit(0);
-                }
+                let _ = tx.send(msg.clone());
             });
             hub.start_listener()?;
         }
 
         loop {
-            while let Ok(topic) = rx.try_recv() {
-                if topic == "system.exit" {
-                    exit(0);
+            while let Ok(msg) = rx.try_recv() {
+                let topic = msg.topic.as_str();
+                match topic {
+                    "system.exit" => exit(0),
+                    "window.close_request" => {
+                        let id = msg
+                            .payload
+                            .get("id")
+                            .and_then(|v| v.as_u64())
+                            .unwrap_or(0) as u32;
+                        let _ = self.close_client(id);
+                    }
+                    "window.minimize_request" => {
+                        let id = msg
+                            .payload
+                            .get("id")
+                            .and_then(|v| v.as_u64())
+                            .unwrap_or(0) as u32;
+                        let _ = self.minimize_client(id);
+                    }
+                    "window.maximize_request" => {
+                        let id = msg
+                            .payload
+                            .get("id")
+                            .and_then(|v| v.as_u64())
+                            .unwrap_or(0) as u32;
+                        if let Some(client) = self.clients.get_mut(&id) {
+                            let _ = client.resize(
+    &self.x.conn,
+    self.x.width,
+    self.x.height - self.theme.titlebar_height,
+    self.theme.titlebar_height,
+);
+                        }
+                    }
+                    "window.focus_request" => {
+                        let id = msg
+                            .payload
+                            .get("id")
+                            .and_then(|v| v.as_u64())
+                            .unwrap_or(0) as u32;
+                        let _ = self.raise_client(id);
+                        if let Some(client) = self.clients.get_mut(&id) {
+                            let _ = client.focus(&self.x.conn);
+                        }
+                    }
+                    _ => {}
                 }
             }
 
@@ -288,14 +365,12 @@ impl WindowManager {
                         eprintln!("[WM] Failed to map client: {}", e);
                     }
                 }
-
                 WmEvent::UnmapNotify(window) => {
                     println!("[WM] UnmapNotify for {}", window);
                     if let Some(client) = self.clients.get_mut(&window) {
                         client.state = ClientState::Minimized;
                     }
                 }
-
                 WmEvent::DestroyNotify(window) => {
                     println!("[WM] DestroyNotify for {}", window);
                     if let Some(client) = self.clients.remove(&window) {
@@ -305,16 +380,22 @@ impl WindowManager {
                         self.frames.remove(&window);
                     }
                 }
-
-                // ✅ اصلاح‌شده: ButtonPress با root coordinates
-                WmEvent::ButtonPress { x, y, root_x, root_y, button } => {
+                WmEvent::ButtonPress {
+                    x,
+                    y,
+                    root_x,
+                    root_y,
+                    button,
+                } => {
                     if button != 1 {
                         continue;
                     }
 
-                    println!("[WM] ButtonPress at event=({},{}) root=({},{})", x, y, root_x, root_y);
+                    println!(
+                        "[WM] ButtonPress at event=({},{}) root=({},{})",
+                        x, y, root_x, root_y
+                    );
 
-                    // چک کن روی title bar کلیک شده
                     for (&win, &client_win) in self.window_to_client.iter() {
                         if let Some(frame) = self.frames.get(&client_win) {
                             if frame.title_bar == win {
@@ -324,45 +405,50 @@ impl WindowManager {
                         }
                     }
                 }
-
-                // ✅ اصلاح‌شده: MotionNotify با root coordinates
-                WmEvent::MotionNotify { x: _, y: _, root_x, root_y } => {
+                WmEvent::MotionNotify { root_x, root_y, .. } => {
                     self.handle_drag_motion(root_x, root_y);
                 }
-
                 WmEvent::ButtonRelease { .. } => {
                     self.end_drag();
                 }
-
                 WmEvent::Expose(window) => {
                     for (&client_win, frame) in self.frames.iter() {
                         if frame.title_bar == window {
+                        if let Some(client) = self.clients.get(&client_win) {
+                            let title = &client.title;
+                            if title.is_empty() {
+                                let _ = frame.draw(&self.x.conn, &format!("Window {}", client_win));
+                            } else {
+                                let _ = frame.draw(&self.x.conn, title);
+                            }
+                        } else {
                             let _ = frame.draw(&self.x.conn, &format!("Window {}", client_win));
+                        }
                             break;
                         }
                     }
                 }
+                WmEvent::ConfigureRequest {
+                    window,
+                    x,
+                    y,
+                    width,
+                    height,
+                } => {
+                    println!(
+                        "[WM] ConfigureRequest for {} ({}x{} at {},{})",
+                        window, width, height, x, y
+                    );
 
-                WmEvent::ConfigureRequest { window, x, y, width, height } => {
-                    println!("[WM] ConfigureRequest for {} ({}x{} at {},{})", window, width, height, x, y);
-                    
                     if let Some(client) = self.clients.get_mut(&window) {
                         let new_width = width.max(200);
                         let new_height = height.max(150);
-                        
+
                         client.width = new_width;
                         client.height = new_height;
-                        
+
                         let title_height = self.theme.titlebar_height;
-                        if let Err(e) = self.x.conn.configure_window(
-                            client.frame,
-                            &ConfigureWindowAux::new()
-                                .width(new_width as u32)
-                                .height((new_height + title_height) as u32),
-                        ) {
-                            eprintln!("[WM] Frame resize error: {}", e);
-                        }
-                        
+
                         if let Err(e) = self.x.conn.configure_window(
                             window,
                             &ConfigureWindowAux::new()
@@ -373,7 +459,7 @@ impl WindowManager {
                         ) {
                             eprintln!("[WM] Client resize error: {}", e);
                         }
-                        
+
                         let _ = self.x.conn.flush();
                     } else {
                         let _ = self.x.conn.configure_window(
@@ -387,7 +473,6 @@ impl WindowManager {
                         let _ = self.x.conn.flush();
                     }
                 }
-
                 WmEvent::Unknown => {}
                 _ => {}
             }

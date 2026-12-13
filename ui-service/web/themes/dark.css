@@ -1,0 +1,21 @@
+/* Dark theme styles for the window manager UI service */
+
+:root {
+    --titlebar-bg: #2d5da1;
+    --titlebar-text: #ffffff;
+}
+
+/* Title bar background */
+.titlebar {
+    background: var(--titlebar-bg);
+}
+
+/* Hover styles for control buttons */
+.btn-close:hover {
+    background: #e81123;
+    color: white;
+}
+.btn-min:hover,
+.btn-max:hover {
+    background: rgba(255, 255, 255, 0.2);
+}

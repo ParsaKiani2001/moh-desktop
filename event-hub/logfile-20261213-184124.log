@@ -1,0 +1,12 @@
+INFO - Starting desktop orchestrator
+INFO - [desktop] Started ../target/debug/wallpaper (PID: 17664)
+INFO - [desktop] Started ../target/debug/window-manager (PID: 17666)
+INFO - [desktop] Started ../target/debug/cursor (PID: 17668)
+INFO - [desktop] Started ../target/debug/dev-panel (PID: 17670)
+INFO - [desktop] Started ../target/debug/ui-service (PID: 17672)
+INFO - Starting Window‑Manager
+INFO - Starting Dev‑Panel
+INFO - Dev-Panel: GTK activate called
+INFO - Dev-Panel: Window created
+INFO - Dev-Panel: Window shown
+INFO - Dev-Panel: X11 Window ID = 6291460
