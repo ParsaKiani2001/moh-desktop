@@ -1,9 +1,10 @@
 use serde::Deserialize;
+use std::fs;
 use std::path::Path;
 use std::process::Command;
 use common::{HubServer, socket_path};
 use log::{info, debug, warn, error};
-use common::logging::init_logging;
+use toml;
 
 #[derive(Debug, Deserialize)]
 pub struct Modules {
@@ -22,7 +23,15 @@ pub struct Config {
 
 impl Config {
     pub fn load() -> AppResult<Self> {
-    let config_path = std::path::Path::new("target/debug/settings/desktop.toml");
+     let config_paths = [
+            Path::new("target/debug/settings/desktop.toml"),
+            Path::new("settings/desktop.toml"),
+        ];
+        let config_path = config_paths
+            .iter()
+            .find(|path| path.exists())
+            .ok_or("Desktop config file not found")?;
+
         let config_text = if config_path.exists() {
             fs::read_to_string(config_path)?
         } else {
@@ -54,10 +63,14 @@ fn start_module(path: &str) -> AppResult<u32> {
 
 fn main() -> AppResult<()> {
     // Create log directory relative to the current directory
+    
     let log_dir = Path::new("target/debug/logs");
+    
     std::fs::create_dir_all(log_dir).ok();
     let log_file = log_dir.join("desktop.log");
-    std::env::set_var("LOG_FILE", log_file.to_str().unwrap());
+    unsafe { std::env::set_var("LOG_FILE", log_file.to_str().unwrap()); }
+    common::logging::init_logging();
+
     info!("Starting desktop orchestrator");
 
     let config = Config::load()?;
